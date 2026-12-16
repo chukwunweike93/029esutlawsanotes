@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Neon sign-in test (temporary)</title>
+  <style>
+    :root { color-scheme: light dark; --bg:#fff; --text:#111; --muted:#555; --line:#ccc; --accent:#8a6100; --accent-bg:#f2b705; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#000; --text:#f4f4f4; --muted:#bbb; --line:#444; --accent:#f3c95c; } }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+    main { max-width:640px; margin:0 auto; padding:20px 16px 60px; }
+    h1 { font-size:1.5rem; margin:0 0 8px; } h2 { font-size:1.1rem; margin:28px 0 8px; }
+    .warn { border:1px solid var(--accent); border-radius:12px; padding:10px 14px; color:var(--accent); }
+    code { word-break:break-all; font-size:.85rem; }
+    label { display:block; margin:14px 0 4px; font-weight:600; }
+    input { width:100%; padding:12px; font-size:16px; border:1px solid var(--line); border-radius:10px; background:transparent; color:inherit; }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:18px; }
+    button { min-height:46px; padding:8px 12px; border-radius:99px; border:1px solid var(--line); background:transparent; color:inherit; font:inherit; font-weight:600; cursor:pointer; }
+    #copy { margin-top:10px; width:100%; }
+    button.go { background:var(--accent-bg); border-color:transparent; color:#140e00; }
+    pre { white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:12px; padding:12px; min-height:120px; font-size:.82rem; }
+    .verdict { font-weight:700; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Neon sign-in test</h1>
+  <p class="warn">Temporary test page. Delete <strong>neon-test.html</strong> from GitHub when you finish testing. Use a throwaway email and password, not a real one.</p>
+  <p>Testing against: <code id="base"></code></p>
+
+  <label for="name">Display name</label>
+  <input id="name" autocomplete="off" value="TestLion1">
+  <label for="email">Email (made up is fine, e.g. test1@example.com)</label>
+  <input id="email" type="email" autocomplete="off" inputmode="email">
+  <label for="password">Password (at least 8 characters)</label>
+  <input id="password" type="password" autocomplete="off" minlength="8">
+
+  <label for="otp">Code from the verification email (after step 1)</label>
+  <input id="otp" autocomplete="off" inputmode="numeric">
+
+  <div class="row">
+    <button type="button" class="go" id="signup">1. Sign up</button>
+    <button type="button" class="go" id="verify">2. Verify code</button>
+    <button type="button" class="go" id="signin">3. Sign in</button>
+    <button type="button" id="session">4. Check session</button>
+    <button type="button" id="signout">5. Sign out</button>
+  </div>
+
+  <h2>Results</h2>
+  <pre id="log" aria-live="polite"></pre>
+  <button type="button" id="copy">Copy results to send to Claude</button>
+
+  <h2>How to test</h2>
+  <ol>
+    <li>Fill in the three boxes, then tap <strong>1. Sign up</strong>. Because email verification is on, use a <strong>real email you can open</strong>.</li>
+    <li>Type the code from the email into the code box and tap <strong>2. Verify code</strong>. If that button says the address was not found, tell me: I guessed that address and it may differ.</li>
+    <li>Tap <strong>3. Sign in</strong>, then <strong>4. Check session</strong>.</li>
+    <li><strong>Reload this page.</strong> It checks the session by itself. Tell me whether it says you are still signed in.</li>
+    <li>If you can, repeat in a second browser (for example Safari or Firefox).</li>
+  </ol>
+</main>
+<script>
+'use strict';
+const AUTH_URL = 'https://ep-wild-breeze-bhpxbrag.neonauth.c-10.eu-central-1.aws.neon.tech/neondb/auth';
+const $ = (id) => document.getElementById(id);
+$('base').textContent = AUTH_URL;
+const out = $('log');
+
+function log(text) {
+  const t = new Date().toLocaleTimeString();
+  out.textContent += (out.textContent ? '\n' : '') + `[${t}] ${text}`;
+}
+
+// Hides anything secret-looking but says whether it was present.
+function redact(value, key = '') {
+  if (value && typeof value === 'object') {
+    const copy = Array.isArray(value) ? [] : {};
+    for (const [k, v] of Object.entries(value)) copy[k] = redact(v, k);
+    return copy;
+  }
+  if (typeof value === 'string' && /token|secret|password|jwt/i.test(key)) return `[hidden, ${value.length} characters]`;
+  return value;
+}
+function tokenKeys(value, path = '') {
+  const found = [];
+  if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      const p = path ? `${path}.${k}` : k;
+      if (typeof v === 'string' && /token/i.test(k)) found.push(p);
+      else found.push(...tokenKeys(v, p));
+    }
+  }
+  return found;
+}
+
+async function call(label, path, method, body) {
+  try {
+    const res = await fetch(AUTH_URL + path, {
+      method,
+      credentials: 'include',
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = text.slice(0, 300); }
+    log(`${label}: HTTP ${res.status}`);
+    log(JSON.stringify(redact(data), null, 2));
+    return { res, data };
+  } catch (e) {
+    log(`${label}: COULD NOT REACH NEON (${e.name}).`);
+    log('Likely causes: this site address is not in Neon\'s trusted domains list, or the browser blocked a cross-site request.');
+    return null;
+  }
+}
+
+function values() {
+  return { name: $('name').value.trim(), email: $('email').value.trim(), password: $('password').value };
+}
+function needFields(withName) {
+  const v = values();
+  if (!v.email || v.password.length < 8 || (withName && !v.name)) {
+    log('Please fill in the display name, email and a password of at least 8 characters.');
+    return null;
+  }
+  return v;
+}
+
+async function checkSession(label) {
+  const r = await call(label, '/get-session', 'GET');
+  if (!r) return;
+  const d = r.data;
+  const signedIn = r.res.ok && d && typeof d === 'object' && (d.user || (d.session && d.session.user));
+  log(signedIn ? 'RESULT: signed in. The browser kept the session.' : 'RESULT: NOT signed in (no session found).');
+}
+
+$('signup').addEventListener('click', async () => {
+  const v = needFields(true); if (!v) return;
+  const r = await call('Sign up', '/sign-up/email', 'POST', { email: v.email, password: v.password, name: v.name });
+  if (r) log(r.res.ok ? 'RESULT: sign-up request accepted. If email verification is on, check the email first.' : 'RESULT: sign-up was refused.');
+});
+
+$('signin').addEventListener('click', async () => {
+  const v = needFields(false); if (!v) return;
+  const r = await call('Sign in', '/sign-in/email', 'POST', { email: v.email, password: v.password });
+  if (!r) return;
+  const keys = tokenKeys(r.data);
+  log(r.res.ok ? 'RESULT: sign-in accepted.' : 'RESULT: sign-in was refused.');
+  log(keys.length ? `Token fields found in the response: ${keys.join(', ')}` : 'No token fields found in the response.');
+});
+
+$('verify').addEventListener('click', async () => {
+  const email = $('email').value.trim(); const otp = $('otp').value.trim();
+  if (!email || !otp) { log('Please fill in the email and the code from the email.'); return; }
+  const r = await call('Verify code', '/email-otp/verify-email', 'POST', { email, otp });
+  if (r) log(r.res.ok ? 'RESULT: email verified.' : (r.res.status === 404 ? 'RESULT: this address was not found on Neon (my guess may be wrong). Tell Claude.' : 'RESULT: verification was refused. Check the code and try again.'));
+});
+
+$('session').addEventListener('click', () => checkSession('Check session'));
+$('signout').addEventListener('click', async () => {
+  const r = await call('Sign out', '/sign-out', 'POST', {});
+  if (r) log(r.res.ok ? 'RESULT: signed out.' : 'RESULT: sign-out failed.');
+});
+
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(out.textContent); $('copy').textContent = 'Copied'; }
+  catch { $('copy').textContent = 'Could not copy: press and hold the results to select them'; }
+  setTimeout(() => { $('copy').textContent = 'Copy results to send to Claude'; }, 2500);
+});
+
+log(`Browser: ${navigator.userAgent}`);
+log(`Cookies enabled: ${navigator.cookieEnabled}`);
+checkSession('On page load, session check');
+</script>
+</body>
+</html>
