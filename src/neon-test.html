@@ -63,7 +63,7 @@
 </main>
 <script>
 'use strict';
-const AUTH_URL = 'https://ep-wild-breeze-bhpxbrag.neonauth.c-10.eu-central-1.aws.neon.tech/neondb/auth';
+const AUTH_URL = '/api/auth';
 const $ = (id) => document.getElementById(id);
 $('base').textContent = AUTH_URL;
 const out = $('log');
@@ -97,7 +97,7 @@ function tokenKeys(value, path = '') {
 
 async function call(label, path, method, body) {
   try {
-    const res = await fetch(AUTH_URL + path, {
+    const res = await fetch(AUTH_URL + '?p=' + path, {
       method,
       credentials: 'include',
       headers: body ? { 'Content-Type': 'application/json' } : {},
@@ -110,8 +110,8 @@ async function call(label, path, method, body) {
     log(JSON.stringify(redact(data), null, 2));
     return { res, data };
   } catch (e) {
-    log(`${label}: COULD NOT REACH NEON (${e.name}).`);
-    log('Likely causes: this site address is not in Neon\'s trusted domains list, or the browser blocked a cross-site request.');
+    log(`${label}: COULD NOT REACH THE GO-BETWEEN (${e.name}).`);
+    log('Likely cause: api/auth.js is not uploaded yet, or Vercel has not finished rebuilding.');
     return null;
   }
 }
