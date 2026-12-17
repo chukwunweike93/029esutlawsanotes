@@ -3,6 +3,9 @@
   "framework": null,
   "buildCommand": "node scripts/build.mjs",
   "outputDirectory": "dist",
+  "crons": [
+    { "path": "/api/board?a=cleanup", "schedule": "0 2 * * *" }
+  ],
   "headers": [
     {
       "source": "/catalog.json",

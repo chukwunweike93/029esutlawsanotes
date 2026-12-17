@@ -1,6 +1,6 @@
 {
   "name": "esut-law-notes",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,7 @@
     "preview": "node scripts/build.mjs && node scripts/preview.mjs"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^0.10.4",
     "@vercel/speed-insights": "^2.1.0"
   }
 }
