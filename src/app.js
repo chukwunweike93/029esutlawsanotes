@@ -15,6 +15,11 @@ const tabs = $('#tabs');
 const tabLibrary = $('#tabLibrary');
 const tabUpdates = $('#tabUpdates');
 const badge = $('#badge');
+const selfPanel = $('#selfPanel');
+const tabSelf = $('#tabSelf');
+const boardPanel = $('#boardPanel');
+const tabBoard = $('#tabBoard');
+const TABS = [['library', tabLibrary, library], ['board', tabBoard, boardPanel], ['updates', tabUpdates, updatesPanel], ['self', tabSelf, selfPanel]];
 
 let catalog = null;
 let query = '';
@@ -109,6 +114,8 @@ function parseRoute(hash) {
   }
   if (parts[0] === 'pedagogy') return { page: 'pedagogy', edition: parts[1] };
   if (parts[0] === 'updates') return { page: 'updates' };
+  if (parts[0] === 'board') return { page: 'board' };
+  if (parts[0] === 'self') return { page: 'self' };
   return { page: 'home' };
 }
 
@@ -206,6 +213,7 @@ function renderLevel(route) {
           history.replaceState(null, '', hash);
           currentHash = lastLibraryHash = library.dataset.hash = hash;
           renderResults(level);
+          restDock();
         }
       }, s.name)));
   }
@@ -316,6 +324,145 @@ function markAllRead() {
   updateBadge();
 }
 
+/* ---------- Self (my account) ---------- */
+let selfRun = 0;
+let selfSeen = '';
+async function call(url, body) {
+  const res = await fetch(url, { method: body ? 'POST' : 'GET', credentials: 'same-origin',
+    headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw new Error(data?.error || data?.message || 'Something went wrong. Try again.');
+  return data;
+}
+const selfHead = () => el('div', { class: 'page-head' }, el('h1', {}, 'Self'), el('p', { class: 'lede' }, 'Your Class Board account.'));
+
+/* Centre-crops to a 72px square JPEG, a few KB. The server rejects anything over 50 KB. */
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      const canvas = el('canvas', { width: 72, height: 72 });
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, 72, 72);
+      g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 72, 72);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.75));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That picture could not be opened. Try a JPEG or PNG.')); };
+    img.src = url;
+  });
+}
+
+async function loadSelf(note = '') {
+  const run = ++selfRun;
+  if (!selfPanel.firstChild) selfPanel.replaceChildren(selfHead(), el('p', { class: 'empty' }, 'Loading…'));
+  let me;
+  try { me = await call('/api/board?a=me'); }
+  catch (e) {
+    if (run !== selfRun) return;
+    selfSeen = '';
+    selfPanel.replaceChildren(selfHead(), el('div', { class: 'empty' }, el('p', {}, e.message),
+      el('button', { class: 'btn primary', type: 'button', onclick: () => loadSelf() }, 'Try again')));
+    return;
+  }
+  if (run !== selfRun) return;
+  // Nothing changed: leave the page alone, so anything half-typed stays.
+  if (!note && JSON.stringify(me) === selfSeen) return;
+  selfSeen = JSON.stringify(me);
+  if (!me.signedIn) {
+    selfPanel.replaceChildren(selfHead(), el('div', { class: 'self-card glass' },
+      el('p', {}, 'Sign in or create an account on the Board tab to see your details.')));
+    return;
+  }
+
+  const status = el('p', { role: 'status' }, note);
+  const file = el('input', { type: 'file', accept: 'image/*', hidden: '' });
+  const savePhoto = async (image, done) => {
+    try { await call('/api/board?a=avatar', { image }); await loadSelf(done); }
+    catch (e) { status.textContent = e.message; }
+  };
+  file.addEventListener('change', async () => {
+    if (!file.files[0]) return;
+    status.textContent = 'Saving photo…';
+    try { await savePhoto(await shrink(file.files[0]), 'Photo saved.'); }
+    catch (e) { status.textContent = e.message; }
+    file.value = '';
+  });
+  const photo = me.avatar?.startsWith('data:image/jpeg;base64,')
+    ? el('img', { class: 'self-photo', src: me.avatar, alt: 'Your profile photo' })
+    : el('span', { class: 'self-photo', 'aria-hidden': 'true' }, me.username.charAt(0).toUpperCase());
+
+  const current = el('input', { type: 'password', autocomplete: 'current-password', required: '' });
+  const next = el('input', { type: 'password', autocomplete: 'new-password', required: '', minlength: '8', maxlength: '128' });
+  const passStatus = el('p', { role: 'status' });
+  const passBtn = el('button', { class: 'btn primary', type: 'submit' }, 'Change password');
+  const passForm = el('form', { class: 'self-card glass', onsubmit: async (e) => {
+    e.preventDefault();
+    passBtn.disabled = true;
+    passStatus.textContent = '';
+    try {
+      await call('/api/auth?p=/change-password', { currentPassword: current.value, newPassword: next.value, revokeOtherSessions: true });
+      passForm.reset();
+      passStatus.textContent = 'Password changed.';
+    } catch (err) { passStatus.textContent = err.message; }
+    passBtn.disabled = false;
+  } }, el('h2', {}, 'Change password'),
+    el('label', {}, 'Current password', current), el('label', {}, 'New password (8 or more characters)', next), passStatus, passBtn);
+
+  selfPanel.replaceChildren(selfHead(),
+    el('div', { class: 'self-card glass' }, photo,
+      el('div', { class: 'actions' },
+        el('button', { class: 'btn', type: 'button', onclick: () => file.click() }, me.avatar ? 'Change photo' : 'Upload photo'),
+        me.avatar ? el('button', { class: 'btn', type: 'button', onclick: () => savePhoto(null, 'Photo removed.') }, 'Remove') : null),
+      file, status,
+      el('dl', {},
+        el('dt', {}, 'Username'), el('dd', {}, '@' + me.username),
+        el('dt', {}, 'Email'), el('dd', {}, me.email),
+        el('dt', {}, 'Status'), el('dd', {}, me.banned ? 'Banned' : me.unlocked ? 'Can post and vote' : 'Read only: enter the passcode on the Board tab'))),
+    me.banned ? '' : passForm,
+    el('div', { class: 'self-card glass' },
+      el('button', { class: 'btn', type: 'button', onclick: async () => {
+        try { await call('/api/auth?p=/sign-out', {}); await loadSelf(); }
+        catch (e) { status.textContent = e.message; }
+      } }, 'Sign out')));
+}
+
+/* ---------- Dock: on a phone the search circle and the tabs take turns ----------
+   At rest: search. Scrolling down: neither. Scrolling up: tabs, until 5 seconds after it stops.
+   A page too short to scroll shows both, so the tabs can never be out of reach. */
+let dockTimer = null;
+let lastY = 0;
+const canScroll = () => document.documentElement.scrollHeight - window.innerHeight > 40;
+function restDock() {
+  clearTimeout(dockTimer);
+  if (dock.classList.contains('with-search')) dock.dataset.mode = canScroll() ? 'search' : 'both';
+  else delete dock.dataset.mode;
+}
+function holdDock(mode, ms) {
+  if (!dock.classList.contains('with-search') || !canScroll()) return;
+  clearTimeout(dockTimer);
+  dock.dataset.mode = mode;
+  dockTimer = setTimeout(restDock, ms);
+}
+window.addEventListener('scroll', () => {
+  const y = Math.max(0, Math.min(window.scrollY, document.documentElement.scrollHeight - window.innerHeight)); // ignores rubber-banding
+  const moved = y - lastY;
+  lastY = y;
+  if (moved < 0) holdDock('tabs', 5000);
+  else if (moved > 0) holdDock('none', 500);
+}, { passive: true });
+/* At the very top there is nothing left to scroll, so the upward gesture itself counts. */
+let touchY = null;
+window.addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+window.addEventListener('touchmove', (e) => {
+  if (window.scrollY <= 0 && touchY !== null && e.touches[0].clientY - touchY > 24) holdDock('tabs', 5000);
+}, { passive: true });
+window.addEventListener('wheel', (e) => { if (window.scrollY <= 0 && e.deltaY < 0) holdDock('tabs', 5000); }, { passive: true });
+window.addEventListener('resize', () => { if (dock.dataset.mode !== 'tabs') restDock(); });
+
 /* ---------- Search ---------- */
 function setSearch(open, { focus = false, restore = false } = {}) {
   searchBox.classList.toggle('open', open);
@@ -333,6 +480,7 @@ function setSearch(open, { focus = false, restore = false } = {}) {
 const refreshSearch = () => {
   const route = parseRoute(currentHash);
   if (route.page === 'level') renderResults(route.level);
+  restDock();
 };
 searchBtn.addEventListener('click', () => {
   if (!searchBox.classList.contains('open')) setSearch(true, { focus: true });
@@ -343,6 +491,7 @@ searchInput.addEventListener('input', () => {
   query = searchInput.value;
   refreshSearch();
   window.scrollTo(0, 0);
+  lastY = 0; // this jump is not the user scrolling up
 });
 searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') searchInput.blur(); });
 
@@ -363,7 +512,8 @@ function buildMenu() {
   const links = [
     ['#/', 'Home', ''],
     ...catalog.levels.map((l) => [`#/level/${l.id}`, `${l.id} Level`, plural(l.notes.length, 'note')]),
-    ['#/pedagogy', 'Know Your Pedagogy', '']
+    ['#/pedagogy', 'Know Your Pedagogy', ''],
+    ['#/board', 'Class Board', 'Members']
   ];
   menu.replaceChildren(...links.map(([href, label, small]) =>
     el('a', { href, onclick: () => setMenu(false, location.hash === href) }, el('span', {}, label), el('small', {}, small))));
@@ -406,17 +556,18 @@ function render({ initial = false } = {}) {
   const previousTab = activeTab;
   const route = parseRoute(hash);
   currentHash = hash;
-  activeTab = route.page === 'updates' ? 'updates' : 'library';
+  activeTab = ['updates', 'board', 'self'].includes(route.page) ? route.page : 'library';
   const switched = previousTab !== activeTab;
   const returning = switched && activeTab === 'library' && hash === lastLibraryHash && library.dataset.hash === hash;
 
   const focused = document.activeElement;
   const focusInMenu = menu.contains(focused);
   setMenu(false);
-  library.hidden = activeTab !== 'library';
-  updatesPanel.hidden = activeTab !== 'updates';
   tabs.classList.toggle('updates', activeTab === 'updates');
-  for (const [tab, name] of [[tabLibrary, 'library'], [tabUpdates, 'updates']]) {
+  tabs.classList.toggle('board', activeTab === 'board');
+  tabs.classList.toggle('self', activeTab === 'self');
+  for (const [name, tab, panelEl] of TABS) {
+    panelEl.hidden = activeTab !== name;
     tab.setAttribute('aria-selected', String(activeTab === name));
     tab.tabIndex = activeTab === name ? 0 : -1;
   }
@@ -429,6 +580,12 @@ function render({ initial = false } = {}) {
     searchInput.blur(); // the search is only hidden, so it is still there when you return
     freshIds = new Set();
     markAllRead();
+  } else if (activeTab === 'board') {
+    searchInput.blur();
+    window.showBoard?.();
+  } else if (activeTab === 'self') {
+    searchInput.blur();
+    loadSelf();
   } else {
     lastLibraryHash = hash;
     // Coming back from Updates keeps the page, and any search, just as you left it.
@@ -442,19 +599,22 @@ function render({ initial = false } = {}) {
   }
   markCurrent();
 
-  const panel = activeTab === 'updates' ? updatesPanel : library;
+  const order = TABS.map((t) => t[0]);
+  const panel = TABS[order.indexOf(activeTab)][2];
   panel.classList.remove('enter-left', 'enter-right', 'enter-up');
   void panel.offsetWidth; // restart the animation
-  panel.classList.add(switched ? (activeTab === 'updates' ? 'enter-right' : 'enter-left') : 'enter-up');
+  panel.classList.add(switched ? (order.indexOf(activeTab) > order.indexOf(previousTab) ? 'enter-right' : 'enter-left') : 'enter-up');
 
   window.scrollTo(0, switched ? (scrollMemory.get(hash) || 0) : 0);
   if (route.page === 'pedagogy' && route.edition) document.getElementById(route.edition)?.scrollIntoView();
+  lastY = window.scrollY; // arriving on a page is not the user scrolling
+  restDock();
   // If the control just used has gone, move focus to the new page heading (also read out by screen readers).
   if (!initial && (focusInMenu || focused === document.body || !focused.isConnected || focused.closest('[hidden]'))) {
     const heading = panel.querySelector('h1');
     if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
   }
-  const names = { home: 'Home', pedagogy: 'Know Your Pedagogy', updates: 'Updates' };
+  const names = { home: 'Home', pedagogy: 'Know Your Pedagogy', updates: 'Updates', board: 'Board', self: 'Self' };
   document.title = `${route.page === 'level' ? `${route.level.id} Level` : names[route.page]} · ${catalog.title}`;
 }
 
@@ -464,9 +624,12 @@ tabLibrary.addEventListener('click', () => {
   else go(lastLibraryHash);
 });
 tabUpdates.addEventListener('click', () => go('#/updates'));
+tabBoard.addEventListener('click', () => go('#/board'));
+tabSelf.addEventListener('click', () => go('#/self'));
 tabs.addEventListener('keydown', (e) => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-  const next = activeTab === 'library' ? tabUpdates : tabLibrary;
+  const i = TABS.findIndex((t) => t[0] === activeTab);
+  const next = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][1];
   next.click();
   next.focus();
 });
@@ -525,6 +688,7 @@ async function refresh() {
     catalog = next;
     buildMenu();
     if (activeTab === 'updates') { markAllRead(); library.dataset.hash = ''; }
+    else if (activeTab === 'self' || activeTab === 'board') { updateBadge(); library.dataset.hash = ''; }
     else {
       updateBadge();
       const route = parseRoute(currentHash);
