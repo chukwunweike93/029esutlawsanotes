@@ -87,6 +87,57 @@ await rm(DIST, { recursive: true, force: true });
 await mkdir(DIST, { recursive: true });
 await cp(path.join(ROOT, 'src'), DIST, { recursive: true });
 
+/* ---------- Past questions: Google Drive links typed into past-questions.txt ---------- */
+function driveLink(name, address) {
+  const url = new URL(address);
+  const onDrive = url.hostname === 'drive.google.com';
+  const folder = onDrive && url.pathname.includes('/folders/');
+  const id = !onDrive || folder ? null
+    : (/\/file\/d\/([\w-]+)/.exec(url.pathname)?.[1] || url.searchParams.get('id'));
+  let download = null;
+  if (id) {
+    const direct = new URL('https://drive.google.com/uc');
+    direct.searchParams.set('export', 'download');
+    direct.searchParams.set('id', id);
+    const key = url.searchParams.get('resourcekey');
+    if (key) direct.searchParams.set('resourcekey', key);
+    download = direct.href;
+  }
+  return { name: name || (folder ? 'All past questions (folder)' : 'Past questions'), open: url.href, download, folder };
+}
+
+async function readPastQuestions() {
+  const found = new Map();
+  const file = path.join(ROOT, 'past-questions.txt');
+  if (!existsSync(file)) return found;
+  let key = null;
+  const lines = (await readFile(file, 'utf8')).replace(/^\uFEFF/, '').split(/\r?\n/);
+  for (const [i, raw] of lines.entries()) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('[')) {
+      const head = /^\[\s*([1-5]00)\s*level\W*(1st|2nd)\s*semester\s*\]$/i.exec(line);
+      key = head ? `${head[1]}-${head[2][0]}` : null;
+      if (!head) warnings.push(`past-questions.txt line ${i + 1}: heading not understood: ${line}`);
+      continue;
+    }
+    const address = /https:\/\/\S+/i.exec(line)?.[0];
+    if (!address || !key) {
+      warnings.push(`past-questions.txt line ${i + 1}: skipped (${address ? 'no heading above it' : 'no https:// link'}).`);
+      continue;
+    }
+    const name = line.replace(address, '').replace(/^[\s|:–—-]+|[\s|:–—-]+$/g, '');
+    try {
+      if (!found.has(key)) found.set(key, []);
+      found.get(key).push(driveLink(name, address));
+    } catch {
+      warnings.push(`past-questions.txt line ${i + 1}: that link is not a valid address.`);
+    }
+  }
+  return found;
+}
+const past = await readPastQuestions();
+
 const levels = [];
 for (const level of config.levels) {
   const base = path.join(ROOT, 'notes', level.folder);
@@ -110,7 +161,8 @@ for (const level of config.levels) {
     });
   }
   notes.sort(byName);
-  levels.push({ id: level.id, subsections: level.subsections, notes });
+  const pastQuestions = [1, 2].map((semester) => past.get(`${level.id}-${semester}`) || []);
+  levels.push({ id: level.id, subsections: level.subsections, notes, pastQuestions });
 }
 
 /* Know Your Pedagogy: files sharing a name make one edition. */
