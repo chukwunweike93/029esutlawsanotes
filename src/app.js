@@ -21,6 +21,13 @@ const boardPanel = $('#boardPanel');
 const tabBoard = $('#tabBoard');
 const TABS = [['library', tabLibrary, library], ['board', tabBoard, boardPanel], ['updates', tabUpdates, updatesPanel], ['self', tabSelf, selfPanel]];
 
+/* Every level has these two, after its course subsections. Links come from past-questions.txt. */
+const PAST = [
+  { folder: 'past-1', name: '1st Semester Past Questions link', short: '1st Semester' },
+  { folder: 'past-2', name: '2nd Semester Past Questions link', short: '2nd Semester' }
+];
+const pastOf = (level, i) => level.pastQuestions?.[i] || [];
+
 let catalog = null;
 let query = '';
 let activeSub = 'all';
@@ -135,7 +142,7 @@ function renderHome() {
     el('a', { class: 'level-card glass sheen', href: `#/level/${l.id}` },
       el('span', { class: 'num' }, l.id),
       el('h3', {}, `${l.id} Level Notes`),
-      el('p', {}, l.subsections.length ? l.subsections.map((s) => s.name).join(' · ') : 'Course subsections coming soon'),
+      el('p', {}, l.subsections.length ? [...l.subsections.map((s) => s.name), 'Past Questions'].join(' · ') : '1st and 2nd Semester Past Questions'),
       el('p', {}, plural(l.notes.length, 'note')))));
   cards.push(el('li', {},
     el('a', { class: 'level-card glass sheen', href: '#/pedagogy' },
@@ -160,6 +167,18 @@ function noteItem(note, level) {
 const noteList = (notes, level) => el('ul', { class: 'note-list' }, notes.map((n) => noteItem(n, level)));
 const flatList = (notes, level) => [el('h2', { class: 'sr-only' }, 'Notes'), noteList(notes, level)];
 
+function pastItem(item, semester) {
+  const meta = [terms().length ? `${semester.short} past questions` : null, item.folder ? 'Google Drive folder' : 'Google Drive']
+    .filter(Boolean).join(' · ');
+  const outside = { target: '_blank', rel: 'noopener noreferrer' };
+  return el('li', { class: 'note glass sheen' },
+    el('span', { class: 'file-tag', 'aria-hidden': 'true' }, item.folder ? 'ALL' : 'PDF'),
+    el('div', { class: 'note-info' }, el('h3', {}, highlighted(item.name)), el('p', {}, meta)),
+    el('div', { class: 'actions' },
+      el('a', { class: 'btn' + (item.download ? '' : ' primary'), href: item.open, ...outside, 'aria-label': `Open ${item.name} in Google Drive` }, 'Open'),
+      item.download ? el('a', { class: 'btn primary', href: item.download, ...outside, 'aria-label': `Download ${item.name}` }, icon('download'), 'Download') : null));
+}
+
 function renderResults(level) {
   const box = $('#results');
   if (!box) return;
@@ -167,21 +186,22 @@ function renderResults(level) {
 
   if (words.length) {
     const found = level.notes.filter((n) => words.every((w) => normalise(n.name).includes(w)));
+    const links = PAST.flatMap((s, i) => pastOf(level, i)
+      .filter((p) => words.every((w) => normalise(p.name).includes(w)))
+      .map((p) => pastItem(p, s)));
+    const total = found.length + links.length;
     $('#chips')?.setAttribute('hidden', '');
-    const message = `${plural(found.length, 'result')} in ${level.id} Level`;
+    const message = `${plural(total, 'result')} in ${level.id} Level`;
     $('#live').textContent = message;
     box.replaceChildren(el('p', { class: 'result-count' }, message),
-      ...(found.length ? flatList(found, level) : [ el('p', { class: 'empty' }, 'No note name matches that search. Try a shorter word.')]));
+      ...[found.length ? flatList(found, level) : [],
+        links.length ? el('section', { class: 'group' }, el('h2', {}, 'Past Questions'), el('ul', { class: 'note-list' }, links)) : [],
+        total ? [] : el('p', { class: 'empty' }, 'No name matches that search. Try a shorter word.')].flat());
     return;
   }
 
   $('#chips')?.removeAttribute('hidden');
   const general = level.notes.filter((n) => !n.subsection);
-  if (!level.subsections.length) {
-    box.replaceChildren(...(general.length ? flatList(general, level)
-      : [el('p', { class: 'empty' }, `No notes have been uploaded for ${level.id} Level yet. Check back soon.`)]));
-    return;
-  }
   const groups = level.subsections
     .filter((s) => activeSub === 'all' || activeSub === s.folder)
     .map((s) => {
@@ -189,9 +209,21 @@ function renderResults(level) {
       return el('section', { class: 'group' }, el('h2', {}, s.name),
         notes.length ? noteList(notes, level) : el('p', { class: 'empty' }, `No ${s.name} notes yet.`));
     });
-  if (activeSub === 'all' && general.length) {
-    groups.push(el('section', { class: 'group' }, el('h2', {}, 'General'), noteList(general, level)));
+  if (activeSub === 'all') {
+    if (level.subsections.length) {
+      if (general.length) groups.push(el('section', { class: 'group' }, el('h2', {}, 'General'), noteList(general, level)));
+    } else {
+      groups.push(el('section', { class: 'group' }, general.length ? flatList(general, level)
+        : el('p', { class: 'empty' }, `No notes have been uploaded for ${level.id} Level yet. Check back soon.`)));
+    }
   }
+  PAST.forEach((s, i) => {
+    if (activeSub !== 'all' && activeSub !== s.folder) return;
+    const items = pastOf(level, i);
+    groups.push(el('section', { class: 'group' }, el('h2', {}, s.name),
+      items.length ? el('ul', { class: 'note-list' }, items.map((p) => pastItem(p, s)))
+        : el('p', { class: 'empty' }, `No ${s.short} past questions yet.`)));
+  });
   box.replaceChildren(...groups);
 }
 
@@ -199,11 +231,9 @@ const backLink = () => el('a', { class: 'back', href: '#/' }, icon('back'), 'Hom
 
 function renderLevel(route) {
   const { level } = route;
-  activeSub = level.subsections.some((s) => s.folder === route.sub) ? route.sub : 'all';
-  let chips = null;
-  if (level.subsections.length) {
-    const options = [{ folder: 'all', name: 'All' }, ...level.subsections];
-    chips = el('div', { class: 'chips', id: 'chips', role: 'group', 'aria-label': 'Subsections' },
+  const options = [{ folder: 'all', name: 'All' }, ...level.subsections, ...PAST];
+  activeSub = options.some((s) => s.folder === route.sub) ? route.sub : 'all';
+  const chips = el('div', { class: 'chips', id: 'chips', role: 'group', 'aria-label': 'Subsections' },
       options.map((s) => el('button', {
         class: 'chip', type: 'button', 'aria-pressed': String(s.folder === activeSub),
         onclick: (e) => {
@@ -216,13 +246,12 @@ function renderLevel(route) {
           restDock();
         }
       }, s.name)));
-  }
   library.replaceChildren(...[
     el('div', { class: 'page-head' }, backLink(), el('h1', {}, `${level.id} Level`),
       el('p', { class: 'lede' }, plural(level.notes.length, 'note') + ' available')),
     chips,
     el('div', { id: 'results' })
-  ].filter(Boolean));
+  ]);
   renderResults(level);
 }
 
