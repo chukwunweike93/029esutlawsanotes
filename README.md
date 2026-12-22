@@ -28,6 +28,14 @@ A static website. No database, no server code, no installed packages.
 - Renamed file: treated as new and announced again.
 - Delete: open the file on GitHub, delete it, commit.
 
+## Past questions (Google Drive links)
+1. Upload the PDF to Drive. Share > General access > Anyone with the link.
+2. Copy the link. In GitHub open `past-questions.txt` and tap the pencil.
+3. Under the right heading add a line: `Law of Contract 2024 | https://drive.google.com/file/d/.../view`
+4. Commit. Vercel rebuilds by itself.
+
+A file link gets Open and Download buttons. A folder link gets Open only.
+
 ## Know Your Pedagogy
 Files with the same name make one edition:
 
