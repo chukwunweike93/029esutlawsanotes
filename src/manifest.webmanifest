@@ -2,7 +2,7 @@
   "name": "Class of 2029 Course Notes",
   "short_name": "O’29 Notes",
   "start_url": "/",
-  "display": "browser",
+  "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
   "icons": [
